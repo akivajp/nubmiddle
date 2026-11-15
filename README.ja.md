@@ -44,6 +44,16 @@ nubmiddle は単機能で、ベンダーに依存しない (ベンダーの API 
   「Windows の起動時に開始」は管理者権限なしで動くため、この版は[管理者権限のウィンドウ](#管理者権限のウィンドウ)を
   スクロールできません。
 
+- **[Scoop](https://scoop.sh)**: ポータブル版の exe をインストールし、更新も Scoop で行えます。
+
+  ```powershell
+  scoop bucket add akivajp https://github.com/akivajp/scoop-bucket
+  scoop install akivajp/nubmiddle
+  ```
+
+  `scoop update nubmiddle` で更新でき、Windows の起動時に開始した nubmiddle は更新後に再開します。
+  設定はインストーラー版と同じ `%APPDATA%\nubmiddle` に置かれます。
+
 そのほかの入れ方は、[Releases](https://github.com/akivajp/nubmiddle/releases) からダウンロードしてください。
 ほとんどの PC は `x64`、Windows on ARM は `arm64` です。
 

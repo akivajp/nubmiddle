@@ -44,6 +44,16 @@ vendor API), and to manage its own autostart — including fixing it up automati
   (removed with the app), and its "Start with Windows" runs without administrator rights, so this
   version does not scroll [elevated windows](#elevated-windows).
 
+- **[Scoop](https://scoop.sh)**: installs the portable exe and keeps it up to date.
+
+  ```powershell
+  scoop bucket add akivajp https://github.com/akivajp/scoop-bucket
+  scoop install akivajp/nubmiddle
+  ```
+
+  `scoop update nubmiddle` updates it, and restarts a nubmiddle that was started with Windows.
+  The settings are in `%APPDATA%\nubmiddle`, as with the installer.
+
 The other ways, from [Releases](https://github.com/akivajp/nubmiddle/releases) — `x64` for most PCs,
 `arm64` for Windows on ARM:
 
