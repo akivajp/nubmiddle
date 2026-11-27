@@ -38,11 +38,18 @@ vendor API), and to manage its own autostart — including fixing it up automati
 
 ## Install
 
-- **Microsoft Store** (recommended): [nubmiddle on the Microsoft Store](https://apps.microsoft.com/detail/9NNH2W7M8MGP).
+- **Microsoft Store** (recommended): [nubmiddle on the Microsoft Store](https://apps.microsoft.com/detail/9NNH2W7M8MGP),
+  or the same package from the command line with winget:
+
+  ```powershell
+  winget install nubmiddle    # or: winget install 9NNH2W7M8MGP
+  ```
+
   Signed by the Store (no SmartScreen warning) and updated by it. It keeps its settings in the
   package's folder, `%LOCALAPPDATA%\Packages\C2B504BA.nubmiddle_1raghr5p0ryyw\LocalState`
   (removed with the app), and its "Start with Windows" runs without administrator rights, so this
-  version does not scroll [elevated windows](#elevated-windows).
+  version does not scroll [elevated windows](#elevated-windows). To run nubmiddle as administrator,
+  use Scoop or the downloads below.
 
 - **[Scoop](https://scoop.sh)**: installs the portable exe and keeps it up to date.
 
