@@ -246,6 +246,20 @@ pub fn speed_level(sensitivity: f64) -> Option<usize> {
     (0..SPEED_FACTORS.len()).find(|&i| (speed_sensitivity(i) - sensitivity).abs() < 1e-6)
 }
 
+/// Options that take no value.
+const FLAGS: [&str; 10] = [
+    "--help",
+    "--unregister-autostart",
+    "--quit",
+    "--no-hwheel",
+    "--no-axis-lock",
+    "--invert-v",
+    "--invert-h",
+    "--quantize",
+    "--no-cursor",
+    "--trace",
+];
+
 /// Runtime options from the command line.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Options {
@@ -290,6 +304,10 @@ where
             Some((n, v)) if n.starts_with("--") => (n.to_string(), Some(v.to_string())),
             _ => (arg.clone(), None),
         };
+        // An ignored value would do the opposite of e.g. `--invert-v=false`
+        if inline_value.is_some() && FLAGS.contains(&name.as_str()) {
+            return Err(format!("{name} does not take a value"));
+        }
         // For options that take a value: use the inline value or the next argument
         let mut value = || {
             inline_value
@@ -522,6 +540,9 @@ mod tests {
         assert!(parse(&["--sensitivity-v", "-2"]).is_err());
         assert!(parse(&["--hold-delay", "-1"]).is_err());
         assert!(parse(&["--unknown"]).is_err());
+        // Options without a value must not ignore one (this would turn the inversion on)
+        assert!(parse(&["--invert-v=false"]).is_err());
+        assert!(parse(&["--trace=1"]).is_err());
         assert!(Settings::default().set("language", "fr").is_err());
     }
 
