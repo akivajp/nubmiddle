@@ -368,6 +368,41 @@ where
     Ok(Command::Run(opts))
 }
 
+/// Makes the file paths in `args` absolute, for reusing the arguments in the autostart task:
+/// it starts in another folder than the one a relative path was meant for.
+pub fn absolute_paths(args: &[String]) -> Vec<String> {
+    let absolute = |path: &str| match std::path::absolute(path) {
+        Ok(p) => p.display().to_string(),
+        Err(_) => path.to_string(),
+    };
+    let mut out = Vec::with_capacity(args.len());
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        let (name, inline_value) = match arg.split_once('=') {
+            Some((n, v)) => (n, Some(v)),
+            None => (arg.as_str(), None),
+        };
+        match (name, inline_value) {
+            ("--config" | "--log", Some(v)) => out.push(format!("{name}={}", absolute(v))),
+            ("--config" | "--log", None) => {
+                out.push(arg.clone());
+                out.extend(args.next().map(|v| absolute(v)));
+            }
+            // The value of another option is copied as it is, even if it looks like an option
+            (
+                "--mode" | "--threshold" | "--sensitivity" | "--sensitivity-v" | "--sensitivity-h"
+                | "--hold-delay",
+                None,
+            ) => {
+                out.push(arg.clone());
+                out.extend(args.next().cloned());
+            }
+            _ => out.push(arg.clone()),
+        }
+    }
+    out
+}
+
 /// Parses a numeric value.
 fn parse_num<T: std::str::FromStr>(name: &str, value: &str) -> Result<T, String> {
     value
@@ -528,6 +563,34 @@ mod tests {
             Command::UnregisterAutostart
         );
         assert_eq!(parse(&["--quit"]).unwrap(), Command::Quit);
+    }
+
+    #[test]
+    fn absolute_paths_for_the_autostart_task() {
+        let cwd = std::env::current_dir().unwrap();
+        let full = |name: &str| cwd.join(name).display().to_string();
+        let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            absolute_paths(&args(&[
+                "--mode",
+                "drag",
+                "--config",
+                "my.ini",
+                "--log=a b.log",
+                "--trace"
+            ])),
+            args(&[
+                "--mode",
+                "drag",
+                "--config",
+                &full("my.ini"),
+                &format!("--log={}", full("a b.log")),
+                "--trace"
+            ])
+        );
+        // Absolute paths stay as they are
+        let done = args(&["--config", &full("my.ini")]);
+        assert_eq!(absolute_paths(&done), done);
     }
 
     #[test]

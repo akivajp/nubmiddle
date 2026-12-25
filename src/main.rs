@@ -174,6 +174,7 @@ fn run(opts: config::Options, args: Vec<String>) -> ExitCode {
         overrides: opts.overrides,
         first_start,
     };
+    let args = config::absolute_paths(&args);
     if let Err(e) = tray::create(log.clone(), args, tray_settings, opts.trace) {
         report_error(&e);
         return ExitCode::FAILURE;
