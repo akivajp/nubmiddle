@@ -101,6 +101,9 @@ pub fn set_paused(paused: bool) {
         if let Some(ctx) = c.borrow_mut().as_mut() {
             ctx.paused = paused;
             ctx.gesture.reset();
+            // The release may come while paused, unseen: it must not leave these set
+            ctx.awaiting_device = false;
+            ctx.bypass = false;
             if let Some(cursor) = &ctx.cursor {
                 let _ = cursor.send(Indicator::Off);
             }
@@ -193,13 +196,19 @@ fn handle(msg: u32, info: &MSLLHOOKSTRUCT) -> bool {
             return false;
         }
         // A press from a device that does not scroll passes untouched, up to its release
+        // (or up to the next press, if the release was missed)
+        if msg == WM_MBUTTONDOWN {
+            ctx.bypass = false;
+        }
         if ctx.bypass {
             if msg == WM_MBUTTONUP {
                 ctx.bypass = false;
             }
             return false;
         }
-        if msg == WM_MBUTTONDOWN && !ctx.gesture.is_active() && !ctx.devices.is_empty() {
+        // The device does not scroll, but a gesture whose release was missed must end first
+        let mut replay = false;
+        if msg == WM_MBUTTONDOWN && !ctx.devices.is_empty() {
             let raw = ctx
                 .raw_down
                 .take()
@@ -209,8 +218,11 @@ fn handle(msg: u32, info: &MSLLHOOKSTRUCT) -> bool {
                     ctx.log.log(format!(
                         "device {id} does not scroll: passing its middle button through"
                     ));
-                    ctx.bypass = true;
-                    return false;
+                    if !ctx.gesture.is_active() {
+                        ctx.bypass = true;
+                        return false;
+                    }
+                    replay = true;
                 }
                 Some(_) => {}
                 // Hold the press as usual and decide when its raw input arrives
@@ -228,7 +240,10 @@ fn handle(msg: u32, info: &MSLLHOOKSTRUCT) -> bool {
             _ => return false,
         };
         let (before, indicator_before) = (ctx.gesture.state_name(), indicator(&ctx.gesture));
-        let decision = ctx.gesture.handle(input);
+        let mut decision = ctx.gesture.handle(input);
+        if replay {
+            decision.emit.extend(ctx.gesture.bypass());
+        }
         after_change(ctx, before, indicator_before, decision.emit);
         decision.suppress
     })

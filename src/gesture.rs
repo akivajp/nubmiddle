@@ -182,16 +182,21 @@ impl Gesture {
     pub fn handle(&mut self, input: Input) -> Decision {
         match (self.state, input) {
             // --- Middle down: start holding ---
-            (State::Idle, Input::MiddleDown { x, y }) => {
+            // A down while already held means that its up was missed: the hook sees nothing on the
+            // UAC prompt or the lock screen. Start over, or the up of this press would be
+            // swallowed and the app would see the button held down forever
+            (previous, Input::MiddleDown { x, y }) => {
                 self.state = State::Pending {
                     origin: (x, y),
                     acc_x: 0,
                     acc_y: 0,
                 };
-                Decision::suppress(vec![])
+                // The app has seen the down of a drag: release it
+                Decision::suppress(match previous {
+                    State::Dragging => vec![Output::MiddleUp],
+                    _ => vec![],
+                })
             }
-            // Another down while held is unexpected (e.g. another device). Let it through
-            (_, Input::MiddleDown { .. }) => Decision::pass(),
 
             // --- Move while pending: keep the cursor still and accumulate ---
             (
@@ -617,6 +622,33 @@ mod tests {
         g.handle(Input::Move { x: 0, y: 9 });
         assert_eq!(g.bypass(), vec![]);
         assert_eq!(g.state_name(), "scrolling");
+    }
+
+    #[test]
+    fn press_after_a_missed_release_starts_a_new_gesture() {
+        // The release is not seen when it happens on the UAC prompt or the lock screen
+        let mut g = gesture(MoveMode::Scroll);
+        g.handle(Input::MiddleDown { x: 0, y: 0 });
+        g.handle(Input::Move { x: 0, y: 9 });
+        assert_eq!(
+            g.handle(Input::MiddleDown { x: 5, y: 5 }),
+            Decision::suppress(vec![])
+        );
+        // The click works, and every down sent has its up
+        assert_eq!(
+            g.handle(Input::MiddleUp),
+            Decision::suppress(vec![Output::MiddleDown, Output::MiddleUp])
+        );
+
+        // A drag was left with its synthetic down sent: release it first
+        let mut g = gesture(MoveMode::Drag);
+        g.handle(Input::MiddleDown { x: 0, y: 0 });
+        g.handle(Input::Move { x: 0, y: 9 });
+        assert_eq!(
+            g.handle(Input::MiddleDown { x: 5, y: 5 }),
+            Decision::suppress(vec![Output::MiddleUp])
+        );
+        assert_eq!(g.state_name(), "pending");
     }
 
     #[test]
