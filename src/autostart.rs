@@ -155,14 +155,16 @@ pub fn parse_task(xml: &str) -> Option<TaskInfo> {
     })
 }
 
-/// Decodes command output that may be UTF-16LE (with or without BOM) or UTF-8.
-fn decode_output(bytes: &[u8]) -> String {
+/// Decodes text that may be UTF-16LE (with or without BOM) or UTF-8: command output, or a
+/// settings file saved by an editor. Bytes that are neither become U+FFFD.
+pub fn decode_output(bytes: &[u8]) -> String {
     let (has_bom, bytes) = match bytes.strip_prefix(&[0xFF, 0xFE]) {
         Some(rest) => (true, rest),
         None => (false, bytes),
     };
-    // Without a BOM, ASCII text in UTF-16LE still shows a zero in every odd byte
-    let looks_utf16 = bytes.len() >= 2 && bytes.iter().skip(1).step_by(2).all(|&b| b == 0);
+    // Without a BOM, the first character tells: it is ASCII (`<` in XML), so UTF-16LE has a zero
+    // second byte. The rest may be anything (e.g. a user name in the path)
+    let looks_utf16 = bytes.len() >= 2 && bytes[0] != 0 && bytes[1] == 0;
     if has_bom || looks_utf16 {
         let units: Vec<u16> = bytes
             .as_chunks::<2>()
@@ -425,6 +427,12 @@ mod tests {
             .collect();
         assert_eq!(decode_output(&utf16), "<Command>C:\\x</Command>");
         assert_eq!(decode_output(b"<Command>"), "<Command>");
+        // UTF-16LE without a BOM, with a path that is not ASCII
+        let utf16: Vec<u8> = "<Command>C:\\三浦</Command>"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        assert_eq!(decode_output(&utf16), "<Command>C:\\三浦</Command>");
     }
 
     #[test]

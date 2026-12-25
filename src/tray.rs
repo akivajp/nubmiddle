@@ -595,7 +595,16 @@ fn settings_command(hwnd: HWND, cmd: usize) {
             let warnings = TRAY.with(|t| {
                 let mut t = t.borrow_mut();
                 let t = t.as_mut()?;
-                let (saved, warnings) = settings::load(&t.settings_path);
+                let (saved, warnings) = match settings::read(&t.settings_path) {
+                    Ok(loaded) => loaded,
+                    // Keep the current settings: the next change in the menu saves them all, so
+                    // falling back to the defaults here would write the defaults to the file
+                    Err(e) => {
+                        let warning = format!("cannot read {}: {e}", t.settings_path.display());
+                        t.log.log(format!("[warn] {warning}"));
+                        return Some(Err(warning));
+                    }
+                };
                 for w in &warnings {
                     t.log
                         .log(format!("[warn] {}: {w}", t.settings_path.display()));
@@ -604,17 +613,18 @@ fn settings_command(hwnd: HWND, cmd: usize) {
                     .log("settings file reloaded (cursor settings take effect after a restart)");
                 t.saved = saved;
                 apply_settings(t);
-                Some(warnings)
+                Some(Ok(warnings))
             });
             let lang = current_lang();
             match warnings {
-                Some(w) if !w.is_empty() => notify(
+                Some(Err(warning)) => notify(hwnd, NIIF_WARNING, "nubmiddle", &warning),
+                Some(Ok(w)) if !w.is_empty() => notify(
                     hwnd,
                     NIIF_WARNING,
                     tr(lang, Text::SettingsErrorsTitle),
                     &(trf(lang, Text::SettingsErrorsBody, &w.len().to_string()) + &w.join("; ")),
                 ),
-                Some(_) => notify(
+                Some(Ok(_)) => notify(
                     hwnd,
                     NIIF_INFO,
                     "nubmiddle",

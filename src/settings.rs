@@ -8,6 +8,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::autostart::decode_output;
 use crate::config::Settings;
 
 /// File name of the settings file.
@@ -42,13 +43,26 @@ pub fn default_path() -> PathBuf {
 /// Loads settings from `path` over the defaults. A missing file just means defaults.
 /// Returns the settings and warnings about lines that were skipped.
 pub fn load(path: &Path) -> (Settings, Vec<String>) {
+    read(path).unwrap_or_else(|e| {
+        let warning = format!("cannot read {}: {e}", path.display());
+        (Settings::default(), vec![warning])
+    })
+}
+
+/// Like [`load`], but fails if the file exists and cannot be read, for callers that have
+/// better settings to fall back to than the defaults.
+pub fn read(path: &Path) -> std::io::Result<(Settings, Vec<String>)> {
     let mut settings = Settings::default();
-    let warnings = match std::fs::read_to_string(path) {
-        Ok(text) => settings.apply_ini(&text),
+    let warnings = match std::fs::read(path) {
+        // Editors on Windows also save UTF-8 with a BOM, UTF-16 and ANSI
+        Ok(bytes) => {
+            let text = decode_output(&bytes);
+            settings.apply_ini(text.strip_prefix('\u{feff}').unwrap_or(&text))
+        }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => vec![],
-        Err(e) => vec![format!("cannot read {}: {e}", path.display())],
+        Err(e) => return Err(e),
     };
-    (settings, warnings)
+    Ok((settings, warnings))
 }
 
 /// Saves settings to `path`, creating its folder if needed.
@@ -89,6 +103,41 @@ mod tests {
             exe_dir.join(FILE_NAME)
         );
         assert_eq!(choose(Some(&exe_dir), None), exe_dir.join(FILE_NAME));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn load_accepts_what_windows_editors_write() {
+        let dir = temp_dir("encodings");
+        let path = dir.join(FILE_NAME);
+        let mut expected = Settings::default();
+        expected.gesture.mode = MoveMode::Drag;
+        let text = "mode = drag\r\n; 速さ\r\n";
+        // UTF-8 with a BOM ("UTF-8 with BOM" in Notepad, Set-Content in Windows PowerShell)
+        std::fs::write(&path, format!("\u{feff}{text}")).unwrap();
+        assert_eq!(load(&path), (expected.clone(), vec![]));
+        // UTF-16LE with a BOM ("UTF-16 LE" in Notepad, `>` in Windows PowerShell)
+        let utf16: Vec<u8> = format!("\u{feff}{text}")
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        std::fs::write(&path, utf16).unwrap();
+        assert_eq!(load(&path), (expected.clone(), vec![]));
+        // ANSI (here Shift_JIS): only the comment is unreadable, not the settings
+        std::fs::write(&path, b"; \x91\xac\x82\xb3\r\nmode = drag\r\n").unwrap();
+        assert_eq!(load(&path), (expected, vec![]));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn read_reports_an_unreadable_file() {
+        let dir = temp_dir("unreadable");
+        // A folder in place of the file: it exists but cannot be read
+        assert!(read(&dir).is_err());
+        assert_eq!(load(&dir).0, Settings::default());
+        assert_eq!(load(&dir).1.len(), 1);
+        // A missing file is not an error
+        assert!(read(&dir.join(FILE_NAME)).is_ok());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
