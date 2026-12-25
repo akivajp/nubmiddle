@@ -26,7 +26,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WNDCLASSW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    ChangeWindowMessageFilterEx, FindWindowW, MSGFLT_ALLOW, WM_INPUT,
+    ChangeWindowMessageFilterEx, FindWindowW, KillTimer, MSGFLT_ALLOW, SetTimer, WM_INPUT, WM_TIMER,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetSystemMetrics, HICON, IMAGE_ICON, LR_SHARED, LoadImageW, SM_CXSMICON, SM_CYSMICON,
@@ -204,11 +204,8 @@ pub fn create(
                 msg_taskbar_created,
             })
         });
-        if !add_icon(hwnd, false) {
-            return Err(format!(
-                "Shell_NotifyIconW failed: {}",
-                std::io::Error::last_os_error()
-            ));
+        if !show_icon(hwnd) {
+            log.log("[warn] the taskbar is not ready; the icon will be added later");
         }
         // Let a second instance (even a non-elevated one, UIPI) ask us to show the hint
         ChangeWindowMessageFilterEx(hwnd, WM_SHOW_HINT, MSGFLT_ALLOW, null_mut());
@@ -357,6 +354,24 @@ fn add_icon(hwnd: HWND, modify: bool) -> bool {
     fill(&mut nid.szTip, &tooltip(lang, paused));
     let op = if modify { NIM_MODIFY } else { NIM_ADD };
     unsafe { Shell_NotifyIconW(op, &nid) != 0 }
+}
+
+/// Timer that retries adding the icon.
+const TIMER_ICON: usize = 1;
+
+/// Adds the icon, and keeps trying until that works: started at logon, nubmiddle can be faster
+/// than the taskbar. (TaskbarCreated alone is not enough: a busy taskbar can also time out.)
+fn show_icon(hwnd: HWND) -> bool {
+    // Adding fails if the icon is there already; changing it works then
+    let shown = add_icon(hwnd, false) || add_icon(hwnd, true);
+    unsafe {
+        if shown {
+            KillTimer(hwnd, TIMER_ICON);
+        } else {
+            SetTimer(hwnd, TIMER_ICON, 2000, None);
+        }
+    }
+    shown
 }
 
 /// Shows a balloon notification (`kind`: NIIF_INFO or NIIF_WARNING).
@@ -969,6 +984,10 @@ unsafe extern "system" fn wnd_proc(
             unsafe { PostQuitMessage(0) };
             0
         }
+        WM_TIMER if wparam == TIMER_ICON => {
+            show_icon(hwnd);
+            0
+        }
         WM_ENDSESSION if wparam != 0 => {
             // Logoff / shutdown: the process may be killed without returning from the message loop
             cursor::restore();
@@ -980,7 +999,7 @@ unsafe extern "system" fn wnd_proc(
             let taskbar_created = TRAY.with(|t| t.borrow().as_ref().map(|t| t.msg_taskbar_created));
             if taskbar_created == Some(msg) {
                 // Explorer restarted: the icon is gone and must be added again
-                add_icon(hwnd, false);
+                show_icon(hwnd);
                 return 0;
             }
             unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
