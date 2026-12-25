@@ -304,9 +304,15 @@ where
             Some((n, v)) if n.starts_with("--") => (n.to_string(), Some(v.to_string())),
             _ => (arg.clone(), None),
         };
-        // An ignored value would do the opposite of e.g. `--invert-v=false`
-        if inline_value.is_some() && FLAGS.contains(&name.as_str()) {
-            return Err(format!("{name} does not take a value"));
+        // An ignored value would do the opposite of e.g. `--invert-v=false`. `=true` says the same
+        // as the option alone, and worked up to 0.4.0.
+        if let Some(v) = &inline_value
+            && FLAGS.contains(&name.as_str())
+            && parse_bool(&name, v) != Ok(true)
+        {
+            return Err(format!(
+                "{name} does not take a value (leave the option out to turn it off)"
+            ));
         }
         // For options that take a value: use the inline value or the next argument
         let mut value = || {
@@ -605,7 +611,11 @@ mod tests {
         assert!(parse(&["--unknown"]).is_err());
         // Options without a value must not ignore one (this would turn the inversion on)
         assert!(parse(&["--invert-v=false"]).is_err());
-        assert!(parse(&["--trace=1"]).is_err());
+        assert!(parse(&["--trace=0"]).is_err());
+        assert!(parse(&["--trace="]).is_err());
+        // `=true` worked up to 0.4.0, and may be in a registered task or a shortcut
+        assert_eq!(parse(&["--trace=1"]), parse(&["--trace"]));
+        assert_eq!(parse(&["--invert-v=true"]), parse(&["--invert-v"]));
         assert!(Settings::default().set("language", "fr").is_err());
     }
 
