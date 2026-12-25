@@ -113,7 +113,12 @@ fn run(opts: config::Options, args: Vec<String>) -> ExitCode {
         .config_file
         .clone()
         .unwrap_or_else(settings::default_path);
-    let (saved, warnings) = settings::load(&settings_path);
+    let loaded = settings::read_patiently(&settings_path);
+    let unreadable = loaded.is_err();
+    let (saved, warnings) = loaded.unwrap_or_else(|e| {
+        let warning = format!("cannot read the file, using the defaults: {e}");
+        (config::Settings::default(), vec![warning])
+    });
     // No settings file yet: the first start, so say where nubmiddle went (the tray)
     let first_start = !settings_path.exists();
     log.log(format!(
@@ -175,6 +180,7 @@ fn run(opts: config::Options, args: Vec<String>) -> ExitCode {
         saved,
         overrides: opts.overrides,
         first_start,
+        unreadable,
     };
     let args = config::absolute_paths(&args);
     if let Err(e) = tray::create(log.clone(), args, tray_settings, opts.trace) {

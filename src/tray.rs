@@ -93,6 +93,8 @@ struct Tray {
     /// Settings file and its contents
     settings_path: PathBuf,
     saved: Settings,
+    /// The settings file could not be read, so it is not overwritten until it is reloaded
+    unreadable: bool,
     /// Writes the settings file (None once finished)
     saver: Option<Saver>,
     /// Command-line settings, applied over the file until the same setting is changed in the menu
@@ -132,6 +134,8 @@ pub struct SettingsState {
     pub overrides: Vec<(String, String)>,
     /// No settings file existed: the first start, worth a hint about where nubmiddle went
     pub first_start: bool,
+    /// The settings file exists but could not be read: it must not be overwritten
+    pub unreadable: bool,
 }
 
 /// Creates the hidden window and the tray icon, then checks the autostart task in the background.
@@ -198,6 +202,7 @@ pub fn create(
                 paused: false,
                 settings_path: settings.path,
                 saved: settings.saved,
+                unreadable: settings.unreadable,
                 saver: Some(saver),
                 overrides: settings.overrides,
                 menu_devices: Vec::new(),
@@ -509,8 +514,17 @@ fn apply_settings(t: &Tray) {
     t.log.log(format!("settings: {}", effective.summary()));
 }
 
-/// Saves the settings file in the background.
+/// Saves the settings file in the background, unless that would replace settings never read.
 fn save_settings(t: &Tray) {
+    if t.unreadable {
+        let warning = format!(
+            "not saved: {} could not be read at the start. Reload the settings file first",
+            t.settings_path.display()
+        );
+        t.log.log(format!("[warn] {warning}"));
+        post_warning(HWND_TRAY.load(Ordering::Acquire) as usize, warning);
+        return;
+    }
     if let Some(saver) = &t.saver {
         saver.save(t.settings_path.clone(), t.saved.clone());
     }
@@ -645,6 +659,7 @@ fn settings_command(hwnd: HWND, cmd: usize) {
                 t.log
                     .log("settings file reloaded (cursor settings take effect after a restart)");
                 t.saved = saved;
+                t.unreadable = false;
                 apply_settings(t);
                 Some(Ok(warnings))
             });

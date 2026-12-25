@@ -43,17 +43,21 @@ pub fn default_path() -> PathBuf {
     choose(exe.as_deref().and_then(Path::parent), appdata.as_deref())
 }
 
-/// Loads settings from `path` over the defaults. A missing file just means defaults.
-/// Returns the settings and warnings about lines that were skipped.
-pub fn load(path: &Path) -> (Settings, Vec<String>) {
-    read(path).unwrap_or_else(|e| {
-        let warning = format!("cannot read {}: {e}", path.display());
-        (Settings::default(), vec![warning])
-    })
+/// Like [`read`], but tries again for up to 2 seconds: at logon, a backup, sync or antivirus
+/// program can hold the file for a moment.
+pub fn read_patiently(path: &Path) -> std::io::Result<(Settings, Vec<String>)> {
+    for _ in 0..10 {
+        if let Ok(loaded) = read(path) {
+            return Ok(loaded);
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    read(path)
 }
 
-/// Like [`load`], but fails if the file exists and cannot be read, for callers that have
-/// better settings to fall back to than the defaults.
+/// Loads settings from `path` over the defaults. A missing file just means defaults, but a file
+/// that exists and cannot be read is an error: saving the defaults later would destroy it.
+/// Returns the settings and warnings about lines that were skipped.
 pub fn read(path: &Path) -> std::io::Result<(Settings, Vec<String>)> {
     let mut settings = Settings::default();
     let warnings = match std::fs::read(path) {
@@ -178,17 +182,17 @@ mod tests {
         let text = "mode = drag\r\n; 速さ\r\n";
         // UTF-8 with a BOM ("UTF-8 with BOM" in Notepad, Set-Content in Windows PowerShell)
         std::fs::write(&path, format!("\u{feff}{text}")).unwrap();
-        assert_eq!(load(&path), (expected.clone(), vec![]));
+        assert_eq!(read(&path).unwrap(), (expected.clone(), vec![]));
         // UTF-16LE with a BOM ("UTF-16 LE" in Notepad, `>` in Windows PowerShell)
         let utf16: Vec<u8> = format!("\u{feff}{text}")
             .encode_utf16()
             .flat_map(u16::to_le_bytes)
             .collect();
         std::fs::write(&path, utf16).unwrap();
-        assert_eq!(load(&path), (expected.clone(), vec![]));
+        assert_eq!(read(&path).unwrap(), (expected.clone(), vec![]));
         // ANSI (here Shift_JIS): only the comment is unreadable, not the settings
         std::fs::write(&path, b"; \x91\xac\x82\xb3\r\nmode = drag\r\n").unwrap();
-        assert_eq!(load(&path), (expected, vec![]));
+        assert_eq!(read(&path).unwrap(), (expected, vec![]));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -210,7 +214,7 @@ mod tests {
         old.read_to_string(&mut text).unwrap();
         assert_eq!(text, "mode = drag\n");
         assert!(link.is_symlink());
-        assert_eq!(load(&path), (Settings::default(), vec![]));
+        assert_eq!(read(&path).unwrap(), (Settings::default(), vec![]));
         // Nothing is left behind
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
         let _ = std::fs::remove_dir_all(&dir);
@@ -227,7 +231,7 @@ mod tests {
             saver.save(path.clone(), s.clone());
         }
         saver.finish(Duration::from_secs(30));
-        assert_eq!(load(&path), (s, vec![]));
+        assert_eq!(read(&path).unwrap(), (s, vec![]));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -236,8 +240,6 @@ mod tests {
         let dir = temp_dir("unreadable");
         // A folder in place of the file: it exists but cannot be read
         assert!(read(&dir).is_err());
-        assert_eq!(load(&dir).0, Settings::default());
-        assert_eq!(load(&dir).1.len(), 1);
         // A missing file is not an error
         assert!(read(&dir.join(FILE_NAME)).is_ok());
         let _ = std::fs::remove_dir_all(&dir);
@@ -248,12 +250,12 @@ mod tests {
         let dir = temp_dir("save");
         let path = dir.join("sub").join(FILE_NAME);
         // A missing file gives the defaults without warnings
-        assert_eq!(load(&path), (Settings::default(), vec![]));
+        assert_eq!(read(&path).unwrap(), (Settings::default(), vec![]));
         let mut s = Settings::default();
         s.gesture.mode = MoveMode::Drag;
         s.gesture.sensitivity_h = 5.0;
         save(&path, &s).unwrap();
-        assert_eq!(load(&path), (s, vec![]));
+        assert_eq!(read(&path).unwrap(), (s, vec![]));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
