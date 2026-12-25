@@ -39,10 +39,17 @@ codegen-units = 1
 strip = true
 panic = "abort"
 
-# WinRT (the Store package's startup task); windows-sys does not cover WinRT.
+# WinRT (the Store package's startup task) and COM (the Task Scheduler), which windows-sys does not cover.
 [target.'cfg(windows)'.dependencies.windows]
 version = "0.62"
-features = ["ApplicationModel", "Foundation"]
+features = [
+    "ApplicationModel",
+    "Foundation",
+    "Win32_System_Com",
+    "Win32_System_Ole",
+    "Win32_System_TaskScheduler",
+    "Win32_System_Variant",
+]
 
 [build-dependencies]
 embed-resource = "3.0.12"

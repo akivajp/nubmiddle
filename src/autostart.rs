@@ -203,6 +203,10 @@ mod windows {
     use std::process::{Command, Output};
     use std::ptr::null;
 
+    use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance};
+    use windows::Win32::System::TaskScheduler::{ITaskService, TaskScheduler};
+    use windows::Win32::System::Variant::VARIANT;
+    use windows::core::BSTR;
     use windows_sys::Win32::Foundation::{CloseHandle, ERROR_CANCELLED, GetLastError};
     use windows_sys::Win32::System::Com::{
         COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx,
@@ -244,8 +248,27 @@ mod windows {
 
     /// Returns the task called `name`, or None if there is none (or it cannot be read).
     fn query(name: &str) -> Option<TaskInfo> {
-        let out = check(schtasks(&["/Query", "/TN", name, "/XML"]).ok()?).ok()?;
-        parse_task(&decode_output(&out.stdout))
+        parse_task(&query_xml(name).ok()?)
+    }
+
+    /// Reads the definition of a task. This asks the Task Scheduler directly, because
+    /// `schtasks /Query /XML` writes in the code page of the system (Shift_JIS on Japanese
+    /// Windows), and characters outside it are lost.
+    fn query_xml(name: &str) -> windows::core::Result<String> {
+        let empty = VARIANT::default();
+        unsafe {
+            // Harmless if COM is already initialized on this thread
+            CoInitializeEx(
+                null(),
+                (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32,
+            );
+            let service: ITaskService = CoCreateInstance(&TaskScheduler, None, CLSCTX_ALL)?;
+            service.Connect(&empty, &empty, &empty, &empty)?;
+            let task = service
+                .GetFolder(&BSTR::from("\\"))?
+                .GetTask(&BSTR::from(name))?;
+            Ok(task.Xml()?.to_string())
+        }
     }
 
     /// Path of the running exe.
