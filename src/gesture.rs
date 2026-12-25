@@ -289,6 +289,15 @@ impl Gesture {
         self.config = config;
     }
 
+    /// Ends the gesture without a click, because its release was missed. Returns the events to
+    /// send: the release, if the app has seen the press of a drag.
+    pub fn abandon(&mut self) -> Vec<Output> {
+        match std::mem::replace(&mut self.state, State::Idle) {
+            State::Dragging => vec![Output::MiddleUp],
+            _ => vec![],
+        }
+    }
+
     /// Resets the state (e.g. when paused).
     pub fn reset(&mut self) {
         self.state = State::Idle;
@@ -657,6 +666,27 @@ mod tests {
         assert_eq!(g.handle(Input::Move { x: 1, y: 1 }), Decision::pass());
         // An up whose down we never saw passes through
         assert_eq!(g.handle(Input::MiddleUp), Decision::pass());
+    }
+
+    #[test]
+    fn abandon_frees_the_cursor_and_releases_a_drag() {
+        for (mode, sent) in [
+            (MoveMode::Scroll, vec![]),
+            (MoveMode::Drag, vec![Output::MiddleUp]),
+        ] {
+            let mut g = gesture(mode);
+            g.handle(Input::MiddleDown { x: 0, y: 0 });
+            g.handle(Input::Move { x: 0, y: 9 });
+            assert_eq!(g.abandon(), sent);
+            // The cursor moves again, and a release that comes after all is left alone
+            assert_eq!(g.handle(Input::Move { x: 0, y: 20 }), Decision::pass());
+            assert_eq!(g.handle(Input::MiddleUp), Decision::pass());
+        }
+        // Held without moving: no click
+        let mut g = gesture(MoveMode::Scroll);
+        g.handle(Input::MiddleDown { x: 0, y: 0 });
+        assert_eq!(g.abandon(), vec![]);
+        assert!(!g.is_active());
     }
 
     #[test]

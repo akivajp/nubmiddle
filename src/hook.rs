@@ -9,12 +9,17 @@ use std::ptr::{null, null_mut};
 use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
-use windows_sys::Win32::Foundation::{LPARAM, LRESULT, POINT, WPARAM};
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::System::StationsAndDesktops::{
+    CloseDesktop, DESKTOP_READOBJECTS, OpenInputDesktop,
+};
+use windows_sys::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, DispatchMessageW, GetCursorPos, GetMessageW, HC_ACTION, LLMHF_INJECTED, MSG,
-    MSLLHOOKSTRUCT, SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx, WH_MOUSE_LL,
-    WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    CallNextHookEx, DispatchMessageW, EVENT_SYSTEM_DESKTOPSWITCH, GetCursorPos, GetMessageW,
+    HC_ACTION, LLMHF_INJECTED, MSG, MSLLHOOKSTRUCT, SetWindowsHookExW, TranslateMessage,
+    UnhookWindowsHookEx, WH_MOUSE_LL, WINEVENT_OUTOFCONTEXT, WM_MBUTTONDOWN, WM_MBUTTONUP,
+    WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL,
 };
 
 use crate::config::Settings;
@@ -84,15 +89,57 @@ pub fn run(
                 std::io::Error::last_os_error()
             ));
         }
+        // Without this, only a release missed on the UAC prompt or the lock screen is not noticed
+        let desktop_hook = SetWinEventHook(
+            EVENT_SYSTEM_DESKTOPSWITCH,
+            EVENT_SYSTEM_DESKTOPSWITCH,
+            null_mut(),
+            Some(desktop_switched),
+            0,
+            0,
+            WINEVENT_OUTOFCONTEXT,
+        );
         // Low-level hooks are only called while a message loop is running
         let mut msg: MSG = std::mem::zeroed();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
+        if !desktop_hook.is_null() {
+            UnhookWinEvent(desktop_hook);
+        }
         UnhookWindowsHookEx(hook);
     }
     Ok(())
+}
+
+/// Called in the message loop when Windows switches to the UAC prompt or the lock screen, and back.
+/// The hook sees nothing there: if the middle button was released meanwhile, the cursor would
+/// stay pinned until the next middle press. So a gesture ends on the way back.
+unsafe extern "system" fn desktop_switched(
+    _hook: HWINEVENTHOOK,
+    _event: u32,
+    _hwnd: HWND,
+    _object: i32,
+    _child: i32,
+    _thread: u32,
+    _time: u32,
+) {
+    // Only our own desktop can be opened. The release of a drag cannot be sent from elsewhere
+    let desktop = unsafe { OpenInputDesktop(0, 0, DESKTOP_READOBJECTS) };
+    if desktop.is_null() {
+        return;
+    }
+    unsafe { CloseDesktop(desktop) };
+    CONTEXT.with(|c| {
+        if let Some(ctx) = c.borrow_mut().as_mut() {
+            ctx.awaiting_device = false;
+            ctx.bypass = false;
+            let (before, indicator_before) = (ctx.gesture.state_name(), indicator(&ctx.gesture));
+            let emit = ctx.gesture.abandon();
+            after_change(ctx, before, indicator_before, emit);
+        }
+    });
 }
 
 /// Pauses or resumes processing. Must be called on the thread running [`run`] (the tray window's thread).
