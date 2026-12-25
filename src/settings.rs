@@ -190,6 +190,13 @@ mod tests {
             .collect();
         std::fs::write(&path, utf16).unwrap();
         assert_eq!(read(&path).unwrap(), (expected.clone(), vec![]));
+        // UTF-16BE with a BOM ("UTF-16 BE" in Notepad)
+        let utf16: Vec<u8> = format!("\u{feff}{text}")
+            .encode_utf16()
+            .flat_map(u16::to_be_bytes)
+            .collect();
+        std::fs::write(&path, utf16).unwrap();
+        assert_eq!(read(&path).unwrap(), (expected.clone(), vec![]));
         // ANSI (here Shift_JIS): only the comment is unreadable, not the settings
         std::fs::write(&path, b"; \x91\xac\x82\xb3\r\nmode = drag\r\n").unwrap();
         assert_eq!(read(&path).unwrap(), (expected, vec![]));

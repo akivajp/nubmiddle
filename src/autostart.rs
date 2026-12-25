@@ -155,9 +155,18 @@ pub fn parse_task(xml: &str) -> Option<TaskInfo> {
     })
 }
 
-/// Decodes text that may be UTF-16LE (with or without BOM) or UTF-8: command output, or a
-/// settings file saved by an editor. Bytes that are neither become U+FFFD.
+/// Decodes text that may be UTF-16LE (with or without BOM), UTF-16BE with a BOM or UTF-8: command
+/// output, or a settings file saved by an editor. Bytes that are none of these become U+FFFD.
 pub fn decode_output(bytes: &[u8]) -> String {
+    if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF]) {
+        let units: Vec<u16> = rest
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&c| u16::from_be_bytes(c))
+            .collect();
+        return String::from_utf16_lossy(&units);
+    }
     let (has_bom, bytes) = match bytes.strip_prefix(&[0xFF, 0xFE]) {
         Some(rest) => (true, rest),
         None => (false, bytes),
