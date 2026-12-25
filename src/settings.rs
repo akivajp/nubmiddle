@@ -6,7 +6,10 @@
 //! (an MSIX package) it lives in the package's `LocalState` folder instead: a packaged app's
 //! writes to `%APPDATA%` are redirected to a private copy that Notepad would not see.
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::time::Duration;
 
 use crate::autostart::decode_output;
 use crate::config::Settings;
@@ -70,7 +73,67 @@ pub fn save(path: &Path, settings: &Settings) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    std::fs::write(path, settings.to_ini())
+    // Write a new file and put it in place of the old one, so that quitting, a crash or a full
+    // disk halfway through never leaves an empty or cut-off settings file. If the file is a link,
+    // replace what it points to
+    let path = &std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let text = settings.to_ini();
+    let temp = path.with_extension("ini.tmp");
+    let result = write_synced(&temp, &text).and_then(|()| std::fs::rename(&temp, path));
+    if result.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    match result {
+        // The folder may not allow new files although the settings file itself is writable
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => std::fs::write(path, text),
+        result => result,
+    }
+}
+
+/// Writes `text` to `path` and waits until it is on the disk.
+fn write_synced(path: &Path, text: &str) -> std::io::Result<()> {
+    let mut file = std::fs::File::create(path)?;
+    file.write_all(text.as_bytes())?;
+    file.sync_all()
+}
+
+/// Saves settings on its own thread (the file may sit in a slow, synced folder), one after the
+/// other: with a thread per change, an older change could be written last.
+pub struct Saver {
+    jobs: Sender<(PathBuf, Settings)>,
+    /// Disconnected when the thread has saved everything
+    done: Receiver<()>,
+}
+
+impl Saver {
+    /// Starts the thread. `report` is called on it with the result of every save.
+    pub fn start(
+        report: impl Fn(&Path, std::io::Result<()>) + Send + 'static,
+    ) -> std::io::Result<Self> {
+        let (jobs, rx) = mpsc::channel::<(PathBuf, Settings)>();
+        let (finished, done) = mpsc::channel::<()>();
+        std::thread::Builder::new()
+            .name("settings-save".into())
+            .spawn(move || {
+                for (path, settings) in rx {
+                    report(&path, save(&path, &settings));
+                }
+                drop(finished);
+            })?;
+        Ok(Self { jobs, done })
+    }
+
+    /// Queues one save.
+    pub fn save(&self, path: PathBuf, settings: Settings) {
+        let _ = self.jobs.send((path, settings));
+    }
+
+    /// Waits until everything queued is saved, at most for `timeout`. To be called before the
+    /// process exits, which would end the thread halfway.
+    pub fn finish(self, timeout: Duration) {
+        drop(self.jobs);
+        let _ = self.done.recv_timeout(timeout);
+    }
 }
 
 #[cfg(test)]
@@ -126,6 +189,45 @@ mod tests {
         // ANSI (here Shift_JIS): only the comment is unreadable, not the settings
         std::fs::write(&path, b"; \x91\xac\x82\xb3\r\nmode = drag\r\n").unwrap();
         assert_eq!(load(&path), (expected, vec![]));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn save_never_truncates_the_file_in_place() {
+        use std::io::Read;
+
+        let dir = temp_dir("atomic");
+        let path = dir.join(FILE_NAME);
+        std::fs::write(&path, "mode = drag\n").unwrap();
+        // Whoever has the old file open still sees all of it: it was replaced, not rewritten
+        let mut old = std::fs::File::open(&path).unwrap();
+        // The file may be a link into a synced folder: the link stays
+        let link = dir.join("link.ini");
+        std::os::unix::fs::symlink(&path, &link).unwrap();
+        save(&link, &Settings::default()).unwrap();
+        let mut text = String::new();
+        old.read_to_string(&mut text).unwrap();
+        assert_eq!(text, "mode = drag\n");
+        assert!(link.is_symlink());
+        assert_eq!(load(&path), (Settings::default(), vec![]));
+        // Nothing is left behind
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn saver_keeps_the_last_change_and_finishes() {
+        let dir = temp_dir("saver");
+        let path = dir.join(FILE_NAME);
+        let saver = Saver::start(|_, result| result.unwrap()).unwrap();
+        let mut s = Settings::default();
+        for threshold in 0..50 {
+            s.gesture.threshold = threshold;
+            saver.save(path.clone(), s.clone());
+        }
+        saver.finish(Duration::from_secs(30));
+        assert_eq!(load(&path), (s, vec![]));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

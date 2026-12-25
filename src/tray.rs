@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicPtr, Ordering};
 use std::thread;
+use std::time::Duration;
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows_sys::Win32::Globalization::GetUserDefaultUILanguage;
@@ -42,7 +43,7 @@ use crate::logger::Logger;
 use crate::package;
 use crate::process;
 use crate::rawinput;
-use crate::settings;
+use crate::settings::{self, Saver};
 
 /// Callback message of the tray icon.
 const WM_TRAY: u32 = WM_APP + 1;
@@ -92,6 +93,8 @@ struct Tray {
     /// Settings file and its contents
     settings_path: PathBuf,
     saved: Settings,
+    /// Writes the settings file (None once finished)
+    saver: Option<Saver>,
     /// Command-line settings, applied over the file until the same setting is changed in the menu
     overrides: Vec<(String, String)>,
     /// Device ids in the order of the device items of the last menu shown
@@ -178,6 +181,15 @@ pub fn create(
         // Let `nubmiddle --quit` close us even when we run elevated and it does not (UIPI)
         ChangeWindowMessageFilterEx(hwnd, WM_CLOSE, MSGFLT_ALLOW, null_mut());
         let msg_taskbar_created = RegisterWindowMessageW(wide("TaskbarCreated").as_ptr());
+        let save_log = log.clone();
+        let saver = Saver::start(move |path, result| match result {
+            Ok(()) => save_log.log(format!("settings saved: {}", path.display())),
+            Err(e) => save_log.log(format!(
+                "[warn] cannot save settings to {}: {e}",
+                path.display()
+            )),
+        })
+        .map_err(|e| format!("cannot start settings thread: {e}"))?;
         TRAY.with(|t| {
             *t.borrow_mut() = Some(Tray {
                 log: log.clone(),
@@ -186,6 +198,7 @@ pub fn create(
                 paused: false,
                 settings_path: settings.path,
                 saved: settings.saved,
+                saver: Some(saver),
                 overrides: settings.overrides,
                 menu_devices: Vec::new(),
                 msg_taskbar_created,
@@ -481,19 +494,20 @@ fn apply_settings(t: &Tray) {
     t.log.log(format!("settings: {}", effective.summary()));
 }
 
-/// Saves the settings file on a worker thread (the file may sit in a slow, synced folder).
+/// Saves the settings file in the background.
 fn save_settings(t: &Tray) {
-    let (path, saved, log) = (t.settings_path.clone(), t.saved.clone(), t.log.clone());
-    let _ =
-        thread::Builder::new()
-            .name("settings-save".into())
-            .spawn(move || match settings::save(&path, &saved) {
-                Ok(()) => log.log(format!("settings saved: {}", path.display())),
-                Err(e) => log.log(format!(
-                    "[warn] cannot save settings to {}: {e}",
-                    path.display()
-                )),
-            });
+    if let Some(saver) = &t.saver {
+        saver.save(t.settings_path.clone(), t.saved.clone());
+    }
+}
+
+/// Waits (up to 3 seconds) for the last changes to be saved. Call it before exiting, on the
+/// thread that called [`create`].
+pub fn finish_saving() {
+    let saver = TRAY.with(|t| t.borrow_mut().as_mut().and_then(|t| t.saver.take()));
+    if let Some(saver) = saver {
+        saver.finish(Duration::from_secs(3));
+    }
 }
 
 /// Changes one setting from the menu: it takes effect now, is saved, and replaces
@@ -959,6 +973,7 @@ unsafe extern "system" fn wnd_proc(
             // Logoff / shutdown: the process may be killed without returning from the message loop
             cursor::restore();
             remove_icon();
+            finish_saving();
             0
         }
         _ => {

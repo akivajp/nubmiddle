@@ -193,6 +193,7 @@ fn run(opts: config::Options, args: Vec<String>) -> ExitCode {
     );
     tray::remove_icon();
     cursor::restore();
+    tray::finish_saving();
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
