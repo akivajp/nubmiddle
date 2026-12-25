@@ -27,6 +27,7 @@ mod settings;
 #[cfg(windows)]
 mod tray;
 
+use std::io::Write;
 use std::process::ExitCode;
 
 use config::Command;
@@ -62,7 +63,8 @@ fn main() -> ExitCode {
 
 /// Shows an error on the console, or in a message box when there is no console.
 fn report_error(msg: &str) {
-    eprintln!("error: {msg}");
+    // Not eprintln!: it panics when nobody reads the output any more
+    let _ = writeln!(std::io::stderr(), "error: {msg}");
     #[cfg(windows)]
     if !console::attached() {
         console::message_box(&format!("error: {msg}"));

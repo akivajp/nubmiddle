@@ -34,7 +34,9 @@ impl Logger {
                         "{:04}-{:02}-{:02} {:02}:{:02}:{:02}.{:03} {msg}",
                         t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, t.wMilliseconds
                     );
-                    println!("{line}");
+                    // Not println!: it panics (and so ends nubmiddle) when the output is a pipe
+                    // whose reader is gone, e.g. a closed Git Bash window
+                    let _ = writeln!(io::stdout(), "{line}");
                     if let Some(f) = file.as_mut() {
                         // Failing to write the log must not stop the tool
                         let _ = writeln!(f, "{line}").and_then(|_| f.flush());
