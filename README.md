@@ -13,8 +13,9 @@ middle click back, without giving up scrolling:
 Lenovo's official driver forces you to choose one or the other, and recent ThinkPads default to scrolling. Linux (Xorg / libinput) has done both
 out of the box for years; nubmiddle brings the same behavior to Windows, with nothing else bundled.
 
-> **Status: early release.** See [Install](#install). The exe is not code-signed yet, so
-> Windows SmartScreen may warn on first start ("More info" → "Run anyway").
+> **Status: early release.** See [Install](#install). The Microsoft Store version is signed by the
+> Store and starts without a warning. The installer and the exe from Releases or Scoop are not
+> code-signed yet, so Windows SmartScreen may warn on first start ("More info" → "Run anyway").
 
 ### Supported devices
 
@@ -87,12 +88,13 @@ nubmiddle stays in the notification area (system tray) without a console window.
   middle-drag in Blender while the TrackPoint scrolls. Devices are told apart with Raw Input and saved
   by their vendor and product id (e.g. `17EF:6009`).
 - **Reset to defaults**, **Open settings file**, **Reload settings file**
-- **Language**: English or Japanese; by default it follows the Windows display language
-
+- **Language / 言語**: English or Japanese; by default it follows the Windows display language
 - **Start with Windows (as administrator)**: registers a Task Scheduler task that starts nubmiddle at
   logon with administrator rights (one UAC prompt when toggling, none at logon). The task reuses the
   options of the running instance. If the exe has been moved, the item turns into
-  "update to this exe"; an instance running as administrator fixes the task by itself.
+  "Start with Windows: update to this exe"; an instance running as administrator fixes the task by
+  itself. In the Store version the item is **Start with Windows** and turns on the package's startup
+  task, which has neither administrator rights nor options.
 - **Pause**: lets every mouse event through until unchecked.
 - **Quit**
 
@@ -106,12 +108,18 @@ Changes made in the menu take effect at once and are saved to `nubmiddle.ini`:
 - otherwise `%APPDATA%\nubmiddle\nubmiddle.ini`;
 - or the file given with `--config <FILE>`.
 
+The Store version uses `nubmiddle.ini` in the package's folder (see [Install](#install)) instead of the
+first two.
+
+After editing the file, choose **Reload settings file** in the menu. `cursor` and `hold_delay_ms` take
+effect when nubmiddle is restarted. Saving from the menu rewrites the whole file, so comments are not kept.
+
 Each line is `key = value` with the keys `mode`, `threshold`, `sensitivity_v`, `sensitivity_h`,
 `horizontal`, `axis_lock`, `invert_v`, `invert_h`, `quantize`, `cursor` and `hold_delay_ms`
 (see the options below for their meaning), `language` (`auto`, `en` or `ja`) and `devices`
-(`all`, or ids separated by commas such as `17EF:6009, 04FE:0021`). Command-line options take precedence over the file, until the
-same setting is changed in the menu. Note that the autostart task starts nubmiddle with the options of
-the instance that registered it.
+(`all`, or ids separated by commas such as `17EF:6009, 04FE:0021`).
+Command-line options take precedence over the file, until the same setting is changed in the menu.
+Note that the autostart task starts nubmiddle with the options of the instance that registered it.
 
 | Option | Description |
 |---|---|
@@ -160,12 +168,16 @@ nubmiddle collects no data and makes no network connections. What it does touch:
 
 - **Mouse input.** A low-level mouse hook receives every mouse event of the session (it has to,
   to act on the middle button); it looks only at the middle button and at movement while the
-  middle button is held, and passes everything else through untouched. It never records input.
+  middle button is held, and passes everything else through untouched. Input is not recorded, except
+  in the log: it notes when a middle press starts and ends and, with `--trace`, the middle button and
+  wheel events and the movement while the button is held. The log is written to a file only if you
+  ask for one with `--log`.
 - **Mouse devices.** Raw Input tells it which device a middle press came from, so that only the
   chosen devices scroll. Device vendor and product ids (such as `17EF:6009`) are saved in the
   settings file when you choose devices.
-- **Windows under the cursor.** With `--trace` only, the log names the process and window under the
-  middle press, for troubleshooting; the log stays on your PC.
+- **Windows under the cursor.** With `--trace` only, the log names the process and window (with its
+  title) under the middle press, and the foreground window, for troubleshooting; the log stays on
+  your PC.
 - **Files.** The settings file (`nubmiddle.ini`) and, if you ask for one with `--log`, a log file.
 - **System cursors.** While scrolling, the system cursors are temporarily replaced with the arrow
   showing the scroll axis, and restored afterwards.
