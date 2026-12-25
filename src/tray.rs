@@ -560,14 +560,18 @@ fn settings_command(hwnd: HWND, cmd: usize) {
             "sensitivity_h",
             &config::speed_sensitivity(c - ID_SPEED_H).to_string(),
         ),
-        ID_RESET => TRAY.with(|t| {
-            if let Some(t) = t.borrow_mut().as_mut() {
-                t.saved = Settings::default();
-                t.overrides.clear();
-                apply_settings(t);
-                save_settings(t);
-            }
-        }),
+        ID_RESET => {
+            TRAY.with(|t| {
+                if let Some(t) = t.borrow_mut().as_mut() {
+                    t.saved = Settings::default();
+                    t.overrides.clear();
+                    apply_settings(t);
+                    save_settings(t);
+                }
+            });
+            // The language is reset too, and with it the tooltip
+            add_icon(hwnd, true);
+        }
         ID_OPEN_SETTINGS => {
             let Some((path, saved, log)) = TRAY.with(|t| {
                 t.borrow()
