@@ -25,7 +25,7 @@ nubmiddle lives in the notification area; its menu has every setting. It works a
 
 nubmiddle is free and open source (MIT): https://github.com/akivajp/nubmiddle'''
 # "What's new in this version": rewrite for each release.
-release_notes = "First Microsoft Store release."
+release_notes = "Settings files saved in other encodings (such as UTF-16) are read, and a file that cannot be read is never overwritten. nubmiddle no longer exits right after logon when the taskbar is not ready. The cursor no longer stays in place after the middle button is released on the UAC prompt or the lock screen."
 features = [
   "Middle click and scrolling with one button",
   "Vertical and horizontal scrolling, locked to the axis you start along",
